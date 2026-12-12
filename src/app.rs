@@ -745,6 +745,7 @@ pub struct App {
     duplicate_prompts: std::collections::VecDeque<Dialog>,
     cover_request: u64,
     cover_uploads: HashMap<String, u64>,
+    pub downloading_songs: HashSet<String>,
     /// Successful uploads stay visible while Spotify propagates the new image.
     uploaded_covers: std::collections::HashMap<String, crate::playlist_cover::PendingCover>,
     pub show_queue_panel: bool,
@@ -1512,6 +1513,7 @@ impl App {
             duplicate_prompts: Default::default(),
             cover_request: 0,
             cover_uploads: HashMap::new(),
+            downloading_songs: HashSet::new(),
             uploaded_covers: Default::default(),
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
@@ -3130,6 +3132,20 @@ impl App {
                     result,
                 } => {
                     self.cover_chosen(&id, request, result);
+                }
+                Event::SongDownloaded { uri, result } => {
+                    self.downloading_songs.remove(&uri);
+                    match result {
+                        Ok(Some(path)) => self.toast(
+                            gettext(self.locale, "Song saved to {path}")
+                                .replace("{path}", &path.display().to_string()),
+                        ),
+                        Ok(None) => {}
+                        Err(error) => self.toast_error(
+                            gettext(self.locale, "Could not download song: {error}")
+                                .replace("{error}", &error),
+                        ),
+                    }
                 }
                 Event::Soloist(update) => self.on_soloist(update),
                 Event::Auth(status) => self.handle_auth(status),
@@ -13819,6 +13835,18 @@ impl App {
                     insert_before: to,
                     snapshot_id,
                 });
+            }
+            Action::DownloadSong { uri, filename } => {
+                if !self.local_ready {
+                    self.toast_error(gettext(
+                        self.locale,
+                        "Set up local playback before downloading songs",
+                    ));
+                } else if !self.downloading_songs.contains(&uri)
+                    && self.backend.choose_song_download(uri.clone(), filename)
+                {
+                    self.downloading_songs.insert(uri);
+                }
             }
             Action::ChoosePlaylistCover(id) => {
                 if self.cover_uploads.contains_key(&id) {
@@ -34043,6 +34071,30 @@ mod tests {
         let now = app.now_playing().unwrap();
         assert_eq!(now.art_url.as_deref(), Some(url.as_str()));
         assert_eq!(now.art_small.as_deref(), Some(url.as_str()));
+    }
+
+    #[test]
+    fn a_finished_song_download_unlocks_that_song() {
+        let mut app = headless_app();
+        let uri = "spotify:track:song".to_string();
+        app.downloading_songs.insert(uri.clone());
+        app.handle_backend_events(vec![Event::SongDownloaded {
+            uri: uri.clone(),
+            result: Ok(None),
+        }]);
+        assert!(!app.downloading_songs.contains(&uri));
+
+        app.downloading_songs.insert(uri.clone());
+        app.handle_backend_events(vec![Event::SongDownloaded {
+            uri: uri.clone(),
+            result: Err("no audio".into()),
+        }]);
+        assert!(!app.downloading_songs.contains(&uri));
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.kind == ToastKind::Error)
+        );
     }
 
     /// Choosing or removing the folder saves it and restarts local playback,

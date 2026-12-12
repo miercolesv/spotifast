@@ -767,6 +767,11 @@ impl Engine {
         })
     }
 
+    /// The session an audio export shares with local playback.
+    pub fn export_session(&self) -> Session {
+        self.session.clone()
+    }
+
     /// The player and what it plays through, for the engine that replaces
     /// this one after its session dropped. Nothing stops it: the song plays
     /// on until the next engine takes it over or [`KeptPlayer::stop`].

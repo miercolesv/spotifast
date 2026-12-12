@@ -1169,6 +1169,24 @@ fn item_menu_at(
         if menu_item(ui, &palette, Some(icon), &text) {
             app.actions.push(Action::ToggleSaved(uri.clone()));
         }
+        if let PlayableItem::Track(track) = item
+            && !track.is_local
+            && menu_item_enabled(
+                ui,
+                &palette,
+                Some(Icon::Download),
+                &gettext(locale, "Download song"),
+                app.local_ready && !app.downloading_songs.contains(&uri),
+            )
+        {
+            app.actions.push(Action::DownloadSong {
+                uri: uri.clone(),
+                filename: crate::audio_export::suggested_filename(
+                    &track.artist_names(),
+                    &track.name,
+                ),
+            });
+        }
         add_to_playlist_menu(ui, app, std::slice::from_ref(item));
     } else if menu_item(
         ui,

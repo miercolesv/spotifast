@@ -7765,6 +7765,7 @@ mod tests {
                 "track" => &[
                     "Add to queue",
                     "Save to Liked Songs",
+                    "Download song",
                     "Add to playlist",
                     "Go to song radio",
                     "Go to artist",

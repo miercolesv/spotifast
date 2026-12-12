@@ -187,6 +187,19 @@ default order, where the rows on screen match the order saved on Spotify.
 Right-clicking the playing song in the player bar offers the same removal
 while it plays from a playlist you can edit.
 
+## Downloading a song
+
+Right-click a Spotify song and choose **Download song**, then choose where to
+save it. Spotifast exports the song at your selected streaming quality as an
+unencrypted Ogg Vorbis file, without decoding or re-encoding it. The save
+dialog suggests the artist and song title as the filename.
+
+Downloads use the built-in player's connection, so local playback must be set
+up. They also work while Soloist or another Spotify device handles playback.
+This is a file export, not Spotify offline syncing: the saved song does not
+appear in Spotify's downloads, and Spotifast does not download local files
+again.
+
 ## Viewing cover artwork
 
 Click the cover at the top of a playlist, album, artist, or podcast page to
