@@ -8,9 +8,17 @@ use anyhow::{Context, Result, anyhow, bail};
 use librespot_audio::{AudioDecrypt, AudioFile};
 use librespot_core::{Session, SpotifyId, SpotifyUri};
 use librespot_metadata::{
+    Album as SessionAlbum, Metadata as _,
     audio::{AudioFileFormat, AudioItem},
     track::Tracks,
 };
+use lofty::{
+    config::WriteOptions,
+    picture::{Picture, PictureType},
+    tag::{Accessor, ItemKey, ItemValue, Tag, TagExt, TagItem, TagType},
+};
+
+use crate::api::models::Track;
 
 const SPOTIFY_OGG_HEADER_END: u64 = 0xa7;
 
@@ -87,6 +95,59 @@ async fn available_item(session: &Session, uri: SpotifyUri) -> Result<AudioItem>
     bail!("This song is not available for download")
 }
 
+fn tags(track: &Track, cover: Option<Picture>) -> Tag {
+    let mut tags = Tag::new(TagType::VorbisComments);
+    tags.set_title(track.name.clone());
+    tags.set_artist(track.artist_names());
+    if let Some(number) = track.track_number {
+        tags.set_track(number);
+    }
+    if let Some(number) = track.disc_number {
+        tags.set_disk(number);
+    }
+    if let Some(album) = &track.album {
+        tags.set_album(album.name.clone());
+        let artists = album
+            .artists
+            .iter()
+            .map(|artist| artist.name.as_str())
+            .filter(|name| !name.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !artists.is_empty() {
+            tags.insert(TagItem::new(ItemKey::AlbumArtist, ItemValue::Text(artists)));
+        }
+        if let Some(date) = &album.release_date {
+            tags.insert(TagItem::new(
+                ItemKey::RecordingDate,
+                ItemValue::Text(date.clone()),
+            ));
+        }
+        if let Some(total) = album.total_tracks {
+            tags.set_track_total(total);
+        }
+        if !album.genres.is_empty() {
+            tags.set_genre(album.genres.join(", "));
+        }
+    }
+    if let Some(cover) = cover {
+        tags.push_picture(cover);
+    }
+    tags
+}
+
+async fn download_cover(session: &Session, url: &str) -> Option<Picture> {
+    let request = http::Request::builder()
+        .method(http::Method::GET)
+        .uri(url)
+        .body(Vec::new().into())
+        .ok()?;
+    let bytes = session.http_client().request_body(request).await.ok()?;
+    let mut picture = Picture::from_reader(&mut bytes.as_ref()).ok()?;
+    picture.set_pic_type(PictureType::CoverFront);
+    Some(picture)
+}
+
 pub struct CollectionExport {
     pub destination: PathBuf,
     pub saved: usize,
@@ -102,15 +163,14 @@ pub async fn export_collection(
 ) -> Result<CollectionExport> {
     let collection = SpotifyUri::from_uri(uri).context("This collection cannot be downloaded")?;
     let tracks = match &collection {
-        SpotifyUri::Album { .. } => crate::session_reads::album_tracks(
-            &session,
-            &[crate::api::models::Album {
-                uri: uri.to_string(),
-                ..Default::default()
-            }],
-        )
-        .await
-        .map_err(|error| anyhow!("Could not read the album: {error:?}"))?,
+        SpotifyUri::Album { .. } => {
+            let album = SessionAlbum::get(&session, &collection)
+                .await
+                .context("Could not read the album")?;
+            crate::session_reads::album_tracks(&session, &[crate::session_reads::album(album)])
+                .await
+                .map_err(|error| anyhow!("Could not read the album: {error:?}"))?
+        }
         SpotifyUri::Playlist { id, .. } => {
             let id = id.to_base62();
             let mut tracks = Vec::new();
@@ -146,11 +206,26 @@ pub async fn export_collection(
     std::fs::create_dir_all(&destination).context("Could not create the download folder")?;
     let total = tracks.len();
     let mut saved = 0;
+    let mut covers: std::collections::HashMap<String, Option<Picture>> =
+        std::collections::HashMap::new();
     for track in tracks {
         let filename = suggested_filename(&track.artist_names(), &track.name);
-        if export(
+        let cover_url = track.image(640).map(str::to_owned);
+        let cover = match &cover_url {
+            Some(url) => match covers.get(url) {
+                Some(cover) => cover.clone(),
+                None => {
+                    let cover = download_cover(&session, url).await;
+                    covers.insert(url.clone(), cover.clone());
+                    cover
+                }
+            },
+            None => None,
+        };
+        if export_tagged(
             session.clone(),
-            &track.uri,
+            &track,
+            cover,
             bitrate_kbps,
             destination.join(filename),
         )
@@ -169,11 +244,25 @@ pub async fn export_collection(
 
 pub async fn export(
     session: Session,
-    uri: &str,
+    track: &Track,
     bitrate_kbps: u16,
     destination: PathBuf,
 ) -> Result<PathBuf> {
-    let uri = SpotifyUri::from_uri(uri).context("This song cannot be downloaded")?;
+    let cover = match track.image(640) {
+        Some(url) => download_cover(&session, url).await,
+        None => None,
+    };
+    export_tagged(session, track, cover, bitrate_kbps, destination).await
+}
+
+async fn export_tagged(
+    session: Session,
+    track: &Track,
+    cover: Option<Picture>,
+    bitrate_kbps: u16,
+    destination: PathBuf,
+) -> Result<PathBuf> {
+    let uri = SpotifyUri::from_uri(&track.uri).context("This song cannot be downloaded")?;
     if !matches!(uri, SpotifyUri::Track { .. }) {
         bail!("Only Spotify songs can be downloaded");
     }
@@ -198,12 +287,15 @@ pub async fn export(
         .await
         .context("Spotify could not supply the audio key")?;
     let decrypted = AudioDecrypt::new(Some(key), encrypted);
-    tokio::task::spawn_blocking(move || write_ogg(decrypted, &destination).map(|_| destination))
-        .await
-        .context("The download worker stopped unexpectedly")?
+    let tags = tags(track, cover);
+    tokio::task::spawn_blocking(move || {
+        write_ogg(decrypted, tags, &destination).map(|_| destination)
+    })
+    .await
+    .context("The download worker stopped unexpectedly")?
 }
 
-fn write_ogg<R: Read + Seek>(mut source: R, destination: &Path) -> Result<()> {
+fn write_ogg<R: Read + Seek>(mut source: R, tags: Tag, destination: &Path) -> Result<()> {
     source
         .seek(SeekFrom::Start(SPOTIFY_OGG_HEADER_END))
         .context("Could not prepare the audio stream")?;
@@ -217,7 +309,12 @@ fn write_ogg<R: Read + Seek>(mut source: R, destination: &Path) -> Result<()> {
             ".spotifast-download-{:016x}.tmp",
             rand::random::<u64>()
         ));
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
+        match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
             Ok(file) => {
                 temporary = Some((path, file));
                 break;
@@ -240,6 +337,14 @@ fn write_ogg<R: Read + Seek>(mut source: R, destination: &Path) -> Result<()> {
             .write_all(&header)
             .context("Could not write the download")?;
         std::io::copy(&mut source, &mut temporary).context("Could not write the download")?;
+        temporary.flush().context("Could not finish the download")?;
+        if !tags.is_empty() {
+            temporary
+                .rewind()
+                .context("Could not prepare the download")?;
+            tags.save_to(&mut temporary, WriteOptions::default())
+                .context("Could not add song metadata and cover art")?;
+        }
         temporary.flush().context("Could not finish the download")?;
         drop(temporary);
         if cfg!(windows) && destination.exists() {
@@ -293,7 +398,12 @@ mod tests {
         source.read_to_end(&mut plain).unwrap();
         plain[SPOTIFY_OGG_HEADER_END as usize..][..4].copy_from_slice(b"OggS");
 
-        write_ogg(Cursor::new(&plain), &destination).unwrap();
+        write_ogg(
+            Cursor::new(&plain),
+            Tag::new(TagType::VorbisComments),
+            &destination,
+        )
+        .unwrap();
 
         assert_eq!(
             std::fs::read(&destination).unwrap(),
@@ -304,12 +414,68 @@ mod tests {
     }
 
     #[test]
+    fn an_export_contains_text_tags_and_front_cover() {
+        use crate::api::models::{Album, ArtistRef};
+        use base64::Engine as _;
+        use lofty::file::TaggedFileExt as _;
+
+        let folder = temporary_directory();
+        let destination = folder.join("tagged.ogg");
+        let mut source = vec![0; SPOTIFY_OGG_HEADER_END as usize];
+        source.extend_from_slice(include_bytes!("testdata/export-metadata.ogg"));
+        let cover_bytes = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+            .unwrap();
+        let mut cover = Picture::from_reader(&mut cover_bytes.as_slice()).unwrap();
+        cover.set_pic_type(PictureType::CoverFront);
+        let track = Track {
+            name: "A song".into(),
+            artists: vec![ArtistRef {
+                name: "An artist".into(),
+                ..Default::default()
+            }],
+            track_number: Some(3),
+            disc_number: Some(1),
+            album: Some(Album {
+                name: "An album".into(),
+                artists: vec![ArtistRef {
+                    name: "Album artist".into(),
+                    ..Default::default()
+                }],
+                release_date: Some("2026-12-13".into()),
+                total_tracks: Some(12),
+                genres: vec!["Electronic".into()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        write_ogg(Cursor::new(source), tags(&track, Some(cover)), &destination).unwrap();
+
+        let tagged = lofty::read_from_path(&destination).unwrap();
+        let tag = tagged.primary_tag().unwrap();
+        assert_eq!(tag.title().as_deref(), Some("A song"));
+        assert_eq!(tag.artist().as_deref(), Some("An artist"));
+        assert_eq!(tag.album().as_deref(), Some("An album"));
+        assert_eq!(tag.track(), Some(3));
+        assert_eq!(tag.disk(), Some(1));
+        assert_eq!(tag.track_total(), Some(12));
+        assert_eq!(tag.genre().as_deref(), Some("Electronic"));
+        assert_eq!(tag.get_string(ItemKey::AlbumArtist), Some("Album artist"));
+        assert_eq!(tag.get_string(ItemKey::RecordingDate), Some("2026-12-13"));
+        assert_eq!(tag.pictures().len(), 1);
+        assert_eq!(tag.pictures()[0].pic_type(), PictureType::CoverFront);
+        assert_eq!(tag.pictures()[0].data(), cover_bytes);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn an_invalid_stream_leaves_no_partial_destination() {
         let folder = temporary_directory();
         let destination = folder.join("song.ogg");
         let source = Cursor::new(vec![0; SPOTIFY_OGG_HEADER_END as usize + 20]);
 
-        write_ogg(source, &destination).unwrap_err();
+        write_ogg(source, Tag::new(TagType::VorbisComments), &destination).unwrap_err();
 
         assert!(!destination.exists());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);

@@ -794,7 +794,7 @@ pub enum Command {
             std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>>,
     },
     DownloadSong {
-        uri: String,
+        track: Box<crate::api::models::Track>,
         selected:
             std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>>,
     },
@@ -1492,17 +1492,20 @@ impl Backend {
     }
 
     /// Construct the save dialog on the UI thread, then export on the runtime.
-    pub fn choose_song_download(&self, uri: String, filename: String) -> bool {
+    pub fn choose_song_download(&self, track: Box<crate::api::models::Track>) -> bool {
         if self.offline {
             return false;
         }
         let selected = rfd::AsyncFileDialog::new()
             .set_title("Download song")
-            .set_file_name(filename)
+            .set_file_name(crate::audio_export::suggested_filename(
+                &track.artist_names(),
+                &track.name,
+            ))
             .add_filter("Ogg Vorbis audio", &["ogg"])
             .save_file();
         self.send(Command::DownloadSong {
-            uri,
+            track,
             selected: Box::pin(selected),
         });
         true
@@ -2550,7 +2553,8 @@ impl Worker {
                         waker.wake();
                     });
                 }
-                Command::DownloadSong { uri, selected } => {
+                Command::DownloadSong { track, selected } => {
+                    let uri = track.uri.clone();
                     let Some(destination) = selected.await.map(|file| file.path().to_path_buf())
                     else {
                         let _ = self.events.send(Event::SongDownloaded {
@@ -2574,7 +2578,7 @@ impl Worker {
                     let waker = self.waker.clone();
                     tokio::spawn(async move {
                         let result =
-                            crate::audio_export::export(session, &uri, bitrate_kbps, destination)
+                            crate::audio_export::export(session, &track, bitrate_kbps, destination)
                                 .await
                                 .map(Some)
                                 .map_err(|error| format!("{error:#}"));

@@ -1180,11 +1180,7 @@ fn item_menu_at(
             )
         {
             app.actions.push(Action::DownloadSong {
-                uri: uri.clone(),
-                filename: crate::audio_export::suggested_filename(
-                    &track.artist_names(),
-                    &track.name,
-                ),
+                track: Box::new(track.clone()),
             });
         }
         add_to_playlist_menu(ui, app, std::slice::from_ref(item));

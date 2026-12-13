@@ -2000,7 +2000,7 @@ fn track(track: SessionTrack) -> Track {
     }
 }
 
-fn album(album: SessionAlbum) -> Album {
+pub(crate) fn album(album: SessionAlbum) -> Album {
     Album {
         id: album.id.to_id(),
         uri: album.id.to_uri(),

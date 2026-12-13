@@ -13854,14 +13854,15 @@ impl App {
                     snapshot_id,
                 });
             }
-            Action::DownloadSong { uri, filename } => {
+            Action::DownloadSong { track } => {
+                let uri = track.uri.clone();
                 if !self.local_ready {
                     self.toast_error(gettext(
                         self.locale,
                         "Set up local playback before downloading songs",
                     ));
                 } else if !self.downloading_songs.contains(&uri)
-                    && self.backend.choose_song_download(uri.clone(), filename)
+                    && self.backend.choose_song_download(track)
                 {
                     self.downloading_songs.insert(uri);
                 }

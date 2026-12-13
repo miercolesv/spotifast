@@ -190,9 +190,9 @@ librespot provides:
   also prepares the start of the next two songs, so a skip plays at once.
 - Song, album, and playlist exports. Their **Download** actions save delivered
   Ogg Vorbis streams as unencrypted files at the selected streaming quality,
-  without decoding or re-encoding them. Collections are saved one song at a
-  time in a named folder. This is an explicit file export, not Spotify offline
-  syncing.
+  without decoding or re-encoding them. Track metadata and front-cover artwork
+  are embedded in each file. Collections are saved one song at a time in a
+  named folder. This is an explicit file export, not Spotify offline syncing.
 - Spotify Connect, so another Spotify client can transfer playback to this
   computer.
 - Shuffle, repeat, seek, and volume.

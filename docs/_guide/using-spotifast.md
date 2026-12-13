@@ -192,7 +192,10 @@ while it plays from a playlist you can edit.
 Right-click a Spotify song and choose **Download song**, then choose where to
 save it. Spotifast exports the song at your selected streaming quality as an
 unencrypted Ogg Vorbis file, without decoding or re-encoding it. The save
-dialog suggests the artist and song title as the filename.
+dialog suggests the artist and song title as the filename. Exported files
+include the title, artists, album, track and disc numbers, release date, genre,
+and front-cover artwork. If artwork is unavailable, the audio and text metadata
+are still saved.
 
 For an album or playlist, choose **Download album** or **Download playlist**
 from its menu, then choose a folder. Spotifast creates a folder named after

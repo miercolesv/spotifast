@@ -1220,8 +1220,7 @@ pub enum Action {
     },
     ToggleSaved(String),
     DownloadSong {
-        uri: String,
-        filename: String,
+        track: Box<crate::api::models::Track>,
     },
     DownloadCollection {
         uri: String,
