@@ -7777,7 +7777,9 @@ mod tests {
                     "Shuffle play",
                     "Add to queue",
                     "Add to Your Library",
+                    "Download album",
                 ][..],
+                "playlist" => &["Play", "Add to Your Library", "Download playlist"][..],
                 _ => &["Play", "Add to Your Library"][..],
             };
             for label in expected {

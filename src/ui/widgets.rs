@@ -1452,6 +1452,25 @@ pub fn context_menu_items(
     if owned_playlist.is_none() && menu_item(ui, &palette, Some(icon), &text) {
         app.actions.push(Action::ToggleSaved(uri.to_string()));
     }
+    let download = match kind {
+        "album" => Some(gettext(locale, "Download album")),
+        "playlist" => Some(gettext(locale, "Download playlist")),
+        _ => None,
+    };
+    if let Some(label) = download
+        && menu_item_enabled(
+            ui,
+            &palette,
+            Some(Icon::Download),
+            &label,
+            app.local_ready && !app.downloading_collections.contains(uri),
+        )
+    {
+        app.actions.push(Action::DownloadCollection {
+            uri: uri.to_string(),
+            name: name.to_string(),
+        });
+    }
     if let Some(playlist) = owned_playlist {
         if menu_item(
             ui,

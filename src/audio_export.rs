@@ -87,6 +87,86 @@ async fn available_item(session: &Session, uri: SpotifyUri) -> Result<AudioItem>
     bail!("This song is not available for download")
 }
 
+pub struct CollectionExport {
+    pub destination: PathBuf,
+    pub saved: usize,
+    pub total: usize,
+}
+
+pub async fn export_collection(
+    session: Session,
+    uri: &str,
+    name: &str,
+    bitrate_kbps: u16,
+    destination: PathBuf,
+) -> Result<CollectionExport> {
+    let collection = SpotifyUri::from_uri(uri).context("This collection cannot be downloaded")?;
+    let tracks = match &collection {
+        SpotifyUri::Album { .. } => crate::session_reads::album_tracks(
+            &session,
+            &[crate::api::models::Album {
+                uri: uri.to_string(),
+                ..Default::default()
+            }],
+        )
+        .await
+        .map_err(|error| anyhow!("Could not read the album: {error:?}"))?,
+        SpotifyUri::Playlist { id, .. } => {
+            let id = id.to_base62();
+            let mut tracks = Vec::new();
+            let mut offset = 0;
+            loop {
+                let page = crate::session_reads::rows_page(&session, &id, offset, 50, true)
+                    .await
+                    .map_err(|error| anyhow!("Could not read the playlist: {error:?}"))?;
+                let more = page.next.is_some();
+                tracks.extend(
+                    page.items
+                        .into_iter()
+                        .filter_map(|row| match row.playable() {
+                            Some(crate::api::models::PlayableItem::Track(track))
+                                if !track.is_local =>
+                            {
+                                Some(track.clone())
+                            }
+                            _ => None,
+                        }),
+                );
+                if !more {
+                    break;
+                }
+                offset += 50;
+            }
+            tracks
+        }
+        _ => bail!("Only albums and playlists can be downloaded"),
+    };
+    let folder_name = suggested_filename("", name);
+    let destination = destination.join(folder_name.trim_end_matches(".ogg"));
+    std::fs::create_dir_all(&destination).context("Could not create the download folder")?;
+    let total = tracks.len();
+    let mut saved = 0;
+    for track in tracks {
+        let filename = suggested_filename(&track.artist_names(), &track.name);
+        if export(
+            session.clone(),
+            &track.uri,
+            bitrate_kbps,
+            destination.join(filename),
+        )
+        .await
+        .is_ok()
+        {
+            saved += 1;
+        }
+    }
+    Ok(CollectionExport {
+        destination,
+        saved,
+        total,
+    })
+}
+
 pub async fn export(
     session: Session,
     uri: &str,

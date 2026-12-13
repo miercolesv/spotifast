@@ -762,7 +762,7 @@ pub async fn sample(
     rows_page(session, id, offset, limit, false).await
 }
 
-async fn rows_page(
+pub(crate) async fn rows_page(
     session: &Session,
     id: &str,
     offset: u32,

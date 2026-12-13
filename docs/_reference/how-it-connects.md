@@ -273,10 +273,10 @@ song whose audio does not arrive is skipped as before.
   See [migration, sign-out, and storage protection](/settings-and-files/).
 - Downloaded audio and artwork, in the cache directory, within the budget
   you set.
-- A song you explicitly export through **Download song**, as an unencrypted Ogg
-  Vorbis file at your selected streaming quality, in the folder you choose.
-  This uses the built-in playback session and does not decode or re-encode the
-  audio. It is not Spotify offline syncing.
+- Songs, albums, and playlists you explicitly export through their **Download**
+  actions, as unencrypted Ogg Vorbis files at your selected streaming quality,
+  in the folder you choose. This uses the built-in playback session and does
+  not decode or re-encode the audio. It is not Spotify offline syncing.
 - The first time MilkDrop opens with an empty preset folder, in its own
   window, in a mini player skin's visualizer, or behind full screen lyrics,
   the two projectM preset packs are downloaded from GitHub (about 26 MB) and

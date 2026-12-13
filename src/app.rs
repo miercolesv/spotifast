@@ -746,6 +746,7 @@ pub struct App {
     cover_request: u64,
     cover_uploads: HashMap<String, u64>,
     pub downloading_songs: HashSet<String>,
+    pub downloading_collections: HashSet<String>,
     /// Successful uploads stay visible while Spotify propagates the new image.
     uploaded_covers: std::collections::HashMap<String, crate::playlist_cover::PendingCover>,
     pub show_queue_panel: bool,
@@ -1514,6 +1515,7 @@ impl App {
             cover_request: 0,
             cover_uploads: HashMap::new(),
             downloading_songs: HashSet::new(),
+            downloading_collections: HashSet::new(),
             uploaded_covers: Default::default(),
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
@@ -3143,6 +3145,22 @@ impl App {
                         Ok(None) => {}
                         Err(error) => self.toast_error(
                             gettext(self.locale, "Could not download song: {error}")
+                                .replace("{error}", &error),
+                        ),
+                    }
+                }
+                Event::CollectionDownloaded { uri, result } => {
+                    self.downloading_collections.remove(&uri);
+                    match result {
+                        Ok(Some(export)) => self.toast(
+                            gettext(self.locale, "Saved {saved} of {total} songs to {path}")
+                                .replace("{saved}", &export.saved.to_string())
+                                .replace("{total}", &export.total.to_string())
+                                .replace("{path}", &export.destination.display().to_string()),
+                        ),
+                        Ok(None) => {}
+                        Err(error) => self.toast_error(
+                            gettext(self.locale, "Could not download collection: {error}")
                                 .replace("{error}", &error),
                         ),
                     }
@@ -13846,6 +13864,18 @@ impl App {
                     && self.backend.choose_song_download(uri.clone(), filename)
                 {
                     self.downloading_songs.insert(uri);
+                }
+            }
+            Action::DownloadCollection { uri, name } => {
+                if !self.local_ready {
+                    self.toast_error(gettext(
+                        self.locale,
+                        "Set up local playback before downloading songs",
+                    ));
+                } else if !self.downloading_collections.contains(&uri)
+                    && self.backend.choose_collection_download(uri.clone(), name)
+                {
+                    self.downloading_collections.insert(uri);
                 }
             }
             Action::ChoosePlaylistCover(id) => {
@@ -34090,6 +34120,30 @@ mod tests {
             result: Err("no audio".into()),
         }]);
         assert!(!app.downloading_songs.contains(&uri));
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.kind == ToastKind::Error)
+        );
+    }
+
+    #[test]
+    fn a_finished_collection_download_unlocks_that_collection() {
+        let mut app = headless_app();
+        let uri = "spotify:album:collection".to_string();
+        app.downloading_collections.insert(uri.clone());
+        app.handle_backend_events(vec![Event::CollectionDownloaded {
+            uri: uri.clone(),
+            result: Ok(None),
+        }]);
+        assert!(!app.downloading_collections.contains(&uri));
+
+        app.downloading_collections.insert(uri.clone());
+        app.handle_backend_events(vec![Event::CollectionDownloaded {
+            uri: uri.clone(),
+            result: Err("no audio".into()),
+        }]);
+        assert!(!app.downloading_collections.contains(&uri));
         assert!(
             app.toasts
                 .iter()

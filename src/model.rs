@@ -1223,6 +1223,10 @@ pub enum Action {
         uri: String,
         filename: String,
     },
+    DownloadCollection {
+        uri: String,
+        name: String,
+    },
     /// Queue several songs in order and show one notification.
     QueueMany {
         songs: Vec<(String, String)>,

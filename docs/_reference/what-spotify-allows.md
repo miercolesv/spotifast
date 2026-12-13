@@ -188,10 +188,11 @@ librespot provides:
 - Spotify catalogue playback at up to 320 kbps.
 - Gapless playback, normalisation, and a local audio cache. Spotifast's fork
   also prepares the start of the next two songs, so a skip plays at once.
-- Song exports. A song's **Download song** action saves its delivered Ogg
-  Vorbis stream as an unencrypted file at the selected streaming quality,
-  without decoding or re-encoding it. This is an explicit file export, not
-  Spotify offline syncing.
+- Song, album, and playlist exports. Their **Download** actions save delivered
+  Ogg Vorbis streams as unencrypted files at the selected streaming quality,
+  without decoding or re-encoding them. Collections are saved one song at a
+  time in a named folder. This is an explicit file export, not Spotify offline
+  syncing.
 - Spotify Connect, so another Spotify client can transfer playback to this
   computer.
 - Shuffle, repeat, seek, and volume.
@@ -261,8 +262,9 @@ The Web API and librespot do not provide these features:
   audiobooks among saved shows; since 0.10.0, Spotifast asks the
   librespot session which ones and leaves them out of the Podcasts shelf.
 - **Spotify offline listening.** Spotifast does not reproduce Spotify's
-  encrypted offline library. Explicit unencrypted Ogg Vorbis song exports are
-  available through **Download song** with local playback set up.
+  encrypted offline library. Explicit unencrypted Ogg Vorbis exports of songs,
+  albums, and playlists are available through their **Download** actions with
+  local playback set up.
 - **Playback speed and crossfade.** librespot supports neither. Spotifast
   would have to add them to its own audio path.
 - **Free-account playback.** Replacing Spotify audio with another source is

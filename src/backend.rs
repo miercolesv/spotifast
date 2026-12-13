@@ -798,6 +798,12 @@ pub enum Command {
         selected:
             std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>>,
     },
+    DownloadCollection {
+        uri: String,
+        name: String,
+        selected:
+            std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>>,
+    },
     /// Find the songs in the local files folder, off the UI thread, as the
     /// player does when it starts.
     ScanLocalFiles(std::path::PathBuf),
@@ -1046,6 +1052,10 @@ pub enum Event {
     SongDownloaded {
         uri: String,
         result: Result<Option<std::path::PathBuf>, String>,
+    },
+    CollectionDownloaded {
+        uri: String,
+        result: Result<Option<crate::audio_export::CollectionExport>, String>,
     },
     Soloist(crate::soloist::Update),
     AudioCacheCleared(Result<crate::storage::AudioCleared, crate::storage::ClearAudioError>),
@@ -1493,6 +1503,22 @@ impl Backend {
             .save_file();
         self.send(Command::DownloadSong {
             uri,
+            selected: Box::pin(selected),
+        });
+        true
+    }
+
+    /// Construct the folder dialog on the UI thread, then export on the runtime.
+    pub fn choose_collection_download(&self, uri: String, name: String) -> bool {
+        if self.offline {
+            return false;
+        }
+        let selected = rfd::AsyncFileDialog::new()
+            .set_title("Download album or playlist")
+            .pick_folder();
+        self.send(Command::DownloadCollection {
+            uri,
+            name,
             selected: Box::pin(selected),
         });
         true
@@ -2553,6 +2579,48 @@ impl Worker {
                                 .map(Some)
                                 .map_err(|error| format!("{error:#}"));
                         let _ = events.send(Event::SongDownloaded { uri, result });
+                        waker.wake();
+                    });
+                }
+                Command::DownloadCollection {
+                    uri,
+                    name,
+                    selected,
+                } => {
+                    let Some(destination) =
+                        selected.await.map(|folder| folder.path().to_path_buf())
+                    else {
+                        let _ = self.events.send(Event::CollectionDownloaded {
+                            uri,
+                            result: Ok(None),
+                        });
+                        self.waker.wake();
+                        continue;
+                    };
+                    let Some(session) = self.engine.as_ref().map(|engine| engine.export_session())
+                    else {
+                        let _ = self.events.send(Event::CollectionDownloaded {
+                            uri,
+                            result: Err("Set up local playback before downloading songs".into()),
+                        });
+                        self.waker.wake();
+                        continue;
+                    };
+                    let bitrate_kbps = self.engine_config.bitrate_kbps;
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::spawn(async move {
+                        let result = crate::audio_export::export_collection(
+                            session,
+                            &uri,
+                            &name,
+                            bitrate_kbps,
+                            destination,
+                        )
+                        .await
+                        .map(Some)
+                        .map_err(|error| format!("{error:#}"));
+                        let _ = events.send(Event::CollectionDownloaded { uri, result });
                         waker.wake();
                     });
                 }
