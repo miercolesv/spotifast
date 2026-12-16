@@ -12,6 +12,10 @@ on:
         description: Publish the build as the GitHub release vVERSION (the Cargo.toml version)
         type: boolean
         default: false
+      macos:
+        description: Build the macOS app (untick when GitHub has no macOS runner free; the release then goes out without it)
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -325,6 +329,7 @@ jobs:
   macos:
     name: macOS universal app
     needs: meta
+    if: github.event_name != 'workflow_dispatch' || inputs.macos
     runs-on: macos-latest
     env:
       TAG: ${{ needs.meta.outputs.tag }}
@@ -425,7 +430,9 @@ jobs:
     # hold the release.
     # Tags publish; branch builds publish only when a manual run asks to.
     needs: [meta, build, windows, macos, flatpak]
-    if: ${{ !cancelled() && needs.meta.outputs.publish == 'true' && needs.build.result == 'success' && needs.windows.result == 'success' && needs.macos.result == 'success' }}
+    # A manual run that leaves macOS out skips that job; any other macOS
+    # result but success still stops the release.
+    if: ${{ !cancelled() && needs.meta.outputs.publish == 'true' && needs.build.result == 'success' && needs.windows.result == 'success' && (needs.macos.result == 'success' || (needs.macos.result == 'skipped' && github.event_name == 'workflow_dispatch' && !inputs.macos)) }}
     runs-on: ubuntu-latest
     env:
       TAG: ${{ needs.meta.outputs.tag }}
