@@ -120,8 +120,17 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.msvc-arch }}
-      # No compiler cache: published binaries never build from outputs
-      # restored from an Actions cache.
+      # Branch builds reuse compiled dependencies from the last branch build.
+      # Published binaries never build from outputs restored from an Actions
+      # cache: tags, and manual runs that publish, compile from scratch. After
+      # the toolchain and MSVC steps, so the key follows the pinned rustc and,
+      # on Windows, the MSVC version: projectm-sys's cached CMake build
+      # remembers the compiler's full path, so a runner image with a newer
+      # MSVC needs a fresh entry.
+      - uses: Swatinem/rust-cache@v2
+        if: needs.meta.outputs.publish != 'true'
+        with:
+          key: ${{ matrix.target }}${{ env.VCToolsVersion && format('-msvc-{0}', env.VCToolsVersion) || '' }}
       - run: cargo build --release --target ${{ matrix.target }} ${{ matrix.features }}
 
       # The zip and installer must run on a clean Windows machine without a
@@ -332,7 +341,11 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      # No compiler cache, as in the build job above.
+      # Cached for branch builds only, as in the build job above.
+      - uses: Swatinem/rust-cache@v2
+        if: needs.meta.outputs.publish != 'true'
+        with:
+          key: macos-universal
       - name: Build both architectures
         run: |
           cargo build --release --target aarch64-apple-darwin
