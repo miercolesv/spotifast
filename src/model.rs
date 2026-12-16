@@ -1226,6 +1226,10 @@ pub enum Action {
         uri: String,
         name: String,
     },
+    /// Stop a running album or playlist download before its next song.
+    CancelCollectionDownload {
+        uri: String,
+    },
     /// Queue several songs in order and show one notification.
     QueueMany {
         songs: Vec<(String, String)>,

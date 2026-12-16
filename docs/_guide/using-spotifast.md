@@ -195,16 +195,26 @@ unencrypted Ogg Vorbis file, without decoding or re-encoding it. The save
 dialog suggests the artist and song title as the filename. Exported files
 include the title, artists, album, track and disc numbers, release date, genre,
 and front-cover artwork. If artwork is unavailable, the audio and text metadata
-are still saved.
+are still saved. Each file also carries Spotify's loudness levels as ReplayGain
+tags, so music players that support ReplayGain play songs at an even volume,
+as Spotify does.
 
 For an album or playlist, choose **Download album** or **Download playlist**
 from its menu, then choose a folder. Spotifast creates a folder named after
-the collection and saves its songs there, one after another. Unavailable songs
-and local files are skipped; the final notification says how many were saved.
-Songs that share an artist and title get their own files, numbered " (2)",
-" (3)" and so on. Downloading the same collection into the same folder again
-fetches only what is missing, such as songs that failed last time or were
-added since, and counts the songs already there as saved.
+the collection and saves its songs there, one after another. While it runs,
+the same menu shows how far it has got and offers **Cancel download**, which
+stops before the next song. Unavailable songs and local files are skipped; the
+final notification says how many were saved and names the songs that could
+not be, with the reason.
+
+An album's files start with their track number (and disc number on albums
+with more than one disc), so the folder lists them in album order. A
+playlist's folder also gets a playlist file (`.m3u8`) that lists the saved
+songs in the playlist's order, which music players can open. Songs that share
+a name get their own files, numbered " (2)", " (3)" and so on. Downloading the
+same collection into the same folder again fetches only what is missing, such
+as songs that failed last time or were added since, and counts the songs
+already there as saved.
 
 Downloads use the built-in player's connection, so local playback must be set
 up. They also work while Soloist or another Spotify device handles playback.

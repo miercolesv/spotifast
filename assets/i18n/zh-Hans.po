@@ -801,6 +801,28 @@ msgstr "已将 {total} 首歌曲中的 {saved} 首保存到 {path}"
 msgid "Could not download collection: {error}"
 msgstr "无法下载合集：{error}"
 
+#: src/ui/widgets.rs:1462
+#, rust-format
+msgid "Cancel download ({done} of {total})"
+msgstr "取消下载（{done}/{total}）"
+
+#. Translators: {count} is the number of songs an album or playlist download is saving.
+#: src/app.rs:3187
+#, rust-format
+msgid "Downloading {count} song"
+msgid_plural "Downloading {count} songs"
+msgstr[0] "正在下载 {count} 首歌曲"
+
+#: src/app.rs:3203
+#, rust-format
+msgid "Download stopped. Saved {saved} of {total} songs to {path}"
+msgstr "下载已停止。已将 {total} 首歌曲中的 {saved} 首保存到 {path}"
+
+#: src/app.rs:3216
+#, rust-format
+msgid "Not downloaded: {songs}"
+msgstr "未下载：{songs}"
+
 #. Translators: {name} is the name of a speaker or other playback device.
 #: src/app.rs:3201
 #, rust-format

@@ -804,6 +804,28 @@ msgstr "{total}곡 중 {saved}곡을 {path}에 저장했습니다"
 msgid "Could not download collection: {error}"
 msgstr "컬렉션을 다운로드할 수 없습니다: {error}"
 
+#: src/ui/widgets.rs:1462
+#, rust-format
+msgid "Cancel download ({done} of {total})"
+msgstr "다운로드 취소 ({total}곡 중 {done}곡)"
+
+#. Translators: {count} is the number of songs an album or playlist download is saving.
+#: src/app.rs:3187
+#, rust-format
+msgid "Downloading {count} song"
+msgid_plural "Downloading {count} songs"
+msgstr[0] "{count}곡 다운로드 중"
+
+#: src/app.rs:3203
+#, rust-format
+msgid "Download stopped. Saved {saved} of {total} songs to {path}"
+msgstr "다운로드를 중지했습니다. {total}곡 중 {saved}곡을 {path}에 저장했습니다"
+
+#: src/app.rs:3216
+#, rust-format
+msgid "Not downloaded: {songs}"
+msgstr "다운로드하지 못한 곡: {songs}"
+
 #. Translators: {name} is the name of a speaker or other playback device.
 #: src/app.rs:3201
 #, rust-format

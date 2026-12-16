@@ -801,6 +801,8 @@ pub enum Command {
     DownloadCollection {
         uri: String,
         name: String,
+        /// Set by the app to stop the download before its next song.
+        cancel: Arc<std::sync::atomic::AtomicBool>,
         selected:
             std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>>,
     },
@@ -1052,6 +1054,12 @@ pub enum Event {
     SongDownloaded {
         uri: String,
         result: Result<Option<std::path::PathBuf>, String>,
+    },
+    /// A collection download has tried `done` of its `total` songs.
+    CollectionProgress {
+        uri: String,
+        done: usize,
+        total: usize,
     },
     CollectionDownloaded {
         uri: String,
@@ -1492,12 +1500,13 @@ impl Backend {
     }
 
     /// Construct the save dialog on the UI thread, then export on the runtime.
-    pub fn choose_song_download(&self, track: Box<crate::api::models::Track>) -> bool {
+    /// `title` is the dialog's title, translated by the app.
+    pub fn choose_song_download(&self, track: Box<crate::api::models::Track>, title: &str) -> bool {
         if self.offline {
             return false;
         }
         let selected = rfd::AsyncFileDialog::new()
-            .set_title("Download song")
+            .set_title(title)
             .set_file_name(crate::audio_export::suggested_filename(
                 &track.artist_names(),
                 &track.name,
@@ -1512,16 +1521,23 @@ impl Backend {
     }
 
     /// Construct the folder dialog on the UI thread, then export on the runtime.
-    pub fn choose_collection_download(&self, uri: String, name: String) -> bool {
+    /// `title` is the dialog's title, translated by the app; setting
+    /// `cancel` stops the download before its next song.
+    pub fn choose_collection_download(
+        &self,
+        uri: String,
+        name: String,
+        title: &str,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+    ) -> bool {
         if self.offline {
             return false;
         }
-        let selected = rfd::AsyncFileDialog::new()
-            .set_title("Download album or playlist")
-            .pick_folder();
+        let selected = rfd::AsyncFileDialog::new().set_title(title).pick_folder();
         self.send(Command::DownloadCollection {
             uri,
             name,
+            cancel,
             selected: Box::pin(selected),
         });
         true
@@ -2586,6 +2602,7 @@ impl Worker {
                 Command::DownloadCollection {
                     uri,
                     name,
+                    cancel,
                     selected,
                 } => {
                     let session = self.engine.as_ref().map(|engine| engine.export_session());
@@ -2600,12 +2617,27 @@ impl Worker {
                                 Err("Set up local playback before downloading songs".into())
                             }
                             (Some(destination), Some(session)) => {
+                                let progress = {
+                                    let events = events.clone();
+                                    let waker = waker.clone();
+                                    let uri = uri.clone();
+                                    move |done, total| {
+                                        let _ = events.send(Event::CollectionProgress {
+                                            uri: uri.clone(),
+                                            done,
+                                            total,
+                                        });
+                                        waker.wake();
+                                    }
+                                };
                                 crate::audio_export::export_collection(
                                     session,
                                     &uri,
                                     &name,
                                     bitrate_kbps,
                                     destination,
+                                    cancel,
+                                    progress,
                                 )
                                 .await
                                 .map(Some)

@@ -77,6 +77,32 @@ const ROOTLIST_REFRESH: Duration = Duration::from_secs(5);
 /// matching what librespot does during playback.
 const RESTART_BEFORE_PREVIOUS: u32 = 3_000;
 
+/// A running album or playlist download.
+#[derive(Default)]
+pub struct CollectionDownload {
+    /// Set to stop the download before its next song.
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Songs tried and songs in the collection, once the backend knows them.
+    pub progress: Option<(usize, usize)>,
+}
+
+impl CollectionDownload {
+    pub fn cancelling(&self) -> bool {
+        self.cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// The songs a collection download could not save, for one notification:
+/// the first three, then how many more.
+fn failed_songs(failed: &[String]) -> String {
+    const SHOWN: usize = 3;
+    let mut songs = failed[..failed.len().min(SHOWN)].join("; ");
+    if failed.len() > SHOWN {
+        songs.push_str(&format!("; +{}", failed.len() - SHOWN));
+    }
+    songs
+}
+
 const TOAST_LIFETIME: Duration = Duration::from_millis(3200);
 /// Identical errors arriving closer than this are one event, not several:
 /// a queued click can ask for playback again before the last answer lands.
@@ -746,7 +772,7 @@ pub struct App {
     cover_request: u64,
     cover_uploads: HashMap<String, u64>,
     pub downloading_songs: HashSet<String>,
-    pub downloading_collections: HashSet<String>,
+    pub downloading_collections: HashMap<String, CollectionDownload>,
     /// Successful uploads stay visible while Spotify propagates the new image.
     uploaded_covers: std::collections::HashMap<String, crate::playlist_cover::PendingCover>,
     pub show_queue_panel: bool,
@@ -1515,7 +1541,7 @@ impl App {
             cover_request: 0,
             cover_uploads: HashMap::new(),
             downloading_songs: HashSet::new(),
-            downloading_collections: HashSet::new(),
+            downloading_collections: HashMap::new(),
             uploaded_covers: Default::default(),
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
@@ -3149,15 +3175,49 @@ impl App {
                         ),
                     }
                 }
+                Event::CollectionProgress { uri, done, total } => {
+                    if let Some(download) = self.downloading_collections.get_mut(&uri) {
+                        let started = download.progress.is_none();
+                        download.progress = Some((done, total));
+                        if started {
+                            self.toast(
+                                ngettext(
+                                    self.locale,
+                                    // Translators: {count} is the number of songs an album or playlist download is saving.
+                                    "Downloading {count} song",
+                                    "Downloading {count} songs",
+                                    total as u32,
+                                )
+                                .replace("{count}", &total.to_string()),
+                            );
+                        }
+                    }
+                }
                 Event::CollectionDownloaded { uri, result } => {
                     self.downloading_collections.remove(&uri);
                     match result {
-                        Ok(Some(export)) => self.toast(
-                            gettext(self.locale, "Saved {saved} of {total} songs to {path}")
-                                .replace("{saved}", &export.saved.to_string())
-                                .replace("{total}", &export.total.to_string())
-                                .replace("{path}", &export.destination.display().to_string()),
-                        ),
+                        Ok(Some(export)) => {
+                            let message = if export.cancelled {
+                                gettext(
+                                    self.locale,
+                                    "Download stopped. Saved {saved} of {total} songs to {path}",
+                                )
+                            } else {
+                                gettext(self.locale, "Saved {saved} of {total} songs to {path}")
+                            };
+                            self.toast(
+                                message
+                                    .replace("{saved}", &export.saved.to_string())
+                                    .replace("{total}", &export.total.to_string())
+                                    .replace("{path}", &export.destination.display().to_string()),
+                            );
+                            if !export.failed.is_empty() {
+                                self.toast_error(
+                                    gettext(self.locale, "Not downloaded: {songs}")
+                                        .replace("{songs}", &failed_songs(&export.failed)),
+                                );
+                            }
+                        }
                         Ok(None) => {}
                         Err(error) => self.toast_error(
                             gettext(self.locale, "Could not download collection: {error}")
@@ -13862,7 +13922,9 @@ impl App {
                         "Set up local playback before downloading songs",
                     ));
                 } else if !self.downloading_songs.contains(&uri)
-                    && self.backend.choose_song_download(track)
+                    && self
+                        .backend
+                        .choose_song_download(track, &gettext(self.locale, "Download song"))
                 {
                     self.downloading_songs.insert(uri);
                 }
@@ -13873,10 +13935,29 @@ impl App {
                         self.locale,
                         "Set up local playback before downloading songs",
                     ));
-                } else if !self.downloading_collections.contains(&uri)
-                    && self.backend.choose_collection_download(uri.clone(), name)
-                {
-                    self.downloading_collections.insert(uri);
+                } else if !self.downloading_collections.contains_key(&uri) {
+                    // The dialog is titled like the menu item that opened it.
+                    let title = if uri.starts_with("spotify:album:") {
+                        gettext(self.locale, "Download album")
+                    } else {
+                        gettext(self.locale, "Download playlist")
+                    };
+                    let download = CollectionDownload::default();
+                    if self.backend.choose_collection_download(
+                        uri.clone(),
+                        name,
+                        &title,
+                        std::sync::Arc::clone(&download.cancel),
+                    ) {
+                        self.downloading_collections.insert(uri, download);
+                    }
+                }
+            }
+            Action::CancelCollectionDownload { uri } => {
+                if let Some(download) = self.downloading_collections.get(&uri) {
+                    download
+                        .cancel
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
                 }
             }
             Action::ChoosePlaylistCover(id) => {
@@ -34132,24 +34213,100 @@ mod tests {
     fn a_finished_collection_download_unlocks_that_collection() {
         let mut app = headless_app();
         let uri = "spotify:album:collection".to_string();
-        app.downloading_collections.insert(uri.clone());
+        app.downloading_collections
+            .insert(uri.clone(), CollectionDownload::default());
         app.handle_backend_events(vec![Event::CollectionDownloaded {
             uri: uri.clone(),
             result: Ok(None),
         }]);
-        assert!(!app.downloading_collections.contains(&uri));
+        assert!(!app.downloading_collections.contains_key(&uri));
 
-        app.downloading_collections.insert(uri.clone());
+        app.downloading_collections
+            .insert(uri.clone(), CollectionDownload::default());
         app.handle_backend_events(vec![Event::CollectionDownloaded {
             uri: uri.clone(),
             result: Err("no audio".into()),
         }]);
-        assert!(!app.downloading_collections.contains(&uri));
+        assert!(!app.downloading_collections.contains_key(&uri));
         assert!(
             app.toasts
                 .iter()
                 .any(|toast| toast.kind == ToastKind::Error)
         );
+    }
+
+    #[test]
+    fn a_collection_download_reports_its_progress_once_and_keeps_counting() {
+        let mut app = headless_app();
+        let uri = "spotify:playlist:collection".to_string();
+        app.downloading_collections
+            .insert(uri.clone(), CollectionDownload::default());
+        app.handle_backend_events(vec![Event::CollectionProgress {
+            uri: uri.clone(),
+            done: 0,
+            total: 12,
+        }]);
+        app.handle_backend_events(vec![Event::CollectionProgress {
+            uri: uri.clone(),
+            done: 5,
+            total: 12,
+        }]);
+        assert_eq!(app.downloading_collections[&uri].progress, Some((5, 12)));
+        assert_eq!(app.toasts.len(), 1);
+        assert_eq!(app.toasts[0].message, "Downloading 12 songs");
+
+        // A collection that is not downloading has nothing to update.
+        app.handle_backend_events(vec![Event::CollectionProgress {
+            uri: "spotify:album:other".into(),
+            done: 1,
+            total: 2,
+        }]);
+        assert!(
+            !app.downloading_collections
+                .contains_key("spotify:album:other")
+        );
+    }
+
+    #[test]
+    fn cancelling_a_collection_download_asks_it_to_stop() {
+        let mut app = headless_app();
+        let uri = "spotify:album:collection".to_string();
+        app.downloading_collections
+            .insert(uri.clone(), CollectionDownload::default());
+        let cancel = std::sync::Arc::clone(&app.downloading_collections[&uri].cancel);
+        app.actions
+            .push(Action::CancelCollectionDownload { uri: uri.clone() });
+        app.apply_actions(&egui::Context::default());
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(app.downloading_collections[&uri].cancelling());
+    }
+
+    #[test]
+    fn a_finished_collection_download_names_what_it_could_not_save() {
+        let mut app = headless_app();
+        let uri = "spotify:playlist:collection".to_string();
+        app.downloading_collections
+            .insert(uri.clone(), CollectionDownload::default());
+        app.handle_backend_events(vec![Event::CollectionDownloaded {
+            uri: uri.clone(),
+            result: Ok(Some(crate::audio_export::CollectionExport {
+                destination: "/music/Mix".into(),
+                saved: 1,
+                total: 6,
+                failed: (1..=5).map(|n| format!("Song {n}: gone")).collect(),
+                cancelled: true,
+            })),
+        }]);
+        let messages: Vec<_> = app.toasts.iter().map(|toast| &toast.message).collect();
+        assert!(
+            messages[0].starts_with("Download stopped. Saved 1 of 6 songs to "),
+            "{messages:?}"
+        );
+        assert_eq!(
+            messages[1],
+            "Not downloaded: Song 1: gone; Song 2: gone; Song 3: gone; +2"
+        );
+        assert_eq!(app.toasts[1].kind, ToastKind::Error);
     }
 
     /// Choosing or removing the folder saves it and restarts local playback,

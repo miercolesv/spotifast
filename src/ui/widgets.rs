@@ -1453,19 +1453,39 @@ pub fn context_menu_items(
         "playlist" => Some(gettext(locale, "Download playlist")),
         _ => None,
     };
-    if let Some(label) = download
-        && menu_item_enabled(
-            ui,
-            &palette,
-            Some(Icon::Download),
-            &label,
-            app.local_ready && !app.downloading_collections.contains(uri),
-        )
-    {
-        app.actions.push(Action::DownloadCollection {
-            uri: uri.to_string(),
-            name: name.to_string(),
-        });
+    if let Some(label) = download {
+        // A download under way offers to stop, with how far it has got;
+        // before its folder is chosen the item just waits.
+        match app.downloading_collections.get(uri) {
+            Some(running) => {
+                if let Some((done, total)) = running.progress {
+                    let cancel = gettext(locale, "Cancel download ({done} of {total})")
+                        .replace("{done}", &done.to_string())
+                        .replace("{total}", &total.to_string());
+                    if menu_item_enabled(
+                        ui,
+                        &palette,
+                        Some(Icon::CircleX),
+                        &cancel,
+                        !running.cancelling(),
+                    ) {
+                        app.actions.push(Action::CancelCollectionDownload {
+                            uri: uri.to_string(),
+                        });
+                    }
+                } else {
+                    menu_item_enabled(ui, &palette, Some(Icon::Download), &label, false);
+                }
+            }
+            None => {
+                if menu_item_enabled(ui, &palette, Some(Icon::Download), &label, app.local_ready) {
+                    app.actions.push(Action::DownloadCollection {
+                        uri: uri.to_string(),
+                        name: name.to_string(),
+                    });
+                }
+            }
+        }
     }
     if let Some(playlist) = owned_playlist {
         if menu_item(

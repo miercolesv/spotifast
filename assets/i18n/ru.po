@@ -820,6 +820,30 @@ msgstr "Сохранено {saved} из {total} песен в {path}"
 msgid "Could not download collection: {error}"
 msgstr "Не удалось скачать коллекцию: {error}"
 
+#: src/ui/widgets.rs:1462
+#, rust-format
+msgid "Cancel download ({done} of {total})"
+msgstr "Отменить скачивание ({done} из {total})"
+
+#. Translators: {count} is the number of songs an album or playlist download is saving.
+#: src/app.rs:3187
+#, rust-format
+msgid "Downloading {count} song"
+msgid_plural "Downloading {count} songs"
+msgstr[0] "Скачивается {count} песня"
+msgstr[1] "Скачиваются {count} песни"
+msgstr[2] "Скачиваются {count} песен"
+
+#: src/app.rs:3203
+#, rust-format
+msgid "Download stopped. Saved {saved} of {total} songs to {path}"
+msgstr "Скачивание остановлено. Сохранено {saved} из {total} песен в {path}"
+
+#: src/app.rs:3216
+#, rust-format
+msgid "Not downloaded: {songs}"
+msgstr "Не скачано: {songs}"
+
 #. Translators: {name} is the name of a speaker or other playback device.
 #: src/app.rs:3201
 #, rust-format

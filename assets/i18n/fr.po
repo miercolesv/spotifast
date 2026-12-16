@@ -814,6 +814,29 @@ msgstr "{saved} chansons sur {total} enregistrées dans {path}"
 msgid "Could not download collection: {error}"
 msgstr "Impossible de télécharger la collection : {error}"
 
+#: src/ui/widgets.rs:1462
+#, rust-format
+msgid "Cancel download ({done} of {total})"
+msgstr "Annuler le téléchargement ({done} sur {total})"
+
+#. Translators: {count} is the number of songs an album or playlist download is saving.
+#: src/app.rs:3187
+#, rust-format
+msgid "Downloading {count} song"
+msgid_plural "Downloading {count} songs"
+msgstr[0] "Téléchargement de {count} chanson"
+msgstr[1] "Téléchargement de {count} chansons"
+
+#: src/app.rs:3203
+#, rust-format
+msgid "Download stopped. Saved {saved} of {total} songs to {path}"
+msgstr "Téléchargement arrêté. {saved} chansons sur {total} enregistrées dans {path}"
+
+#: src/app.rs:3216
+#, rust-format
+msgid "Not downloaded: {songs}"
+msgstr "Non téléchargées : {songs}"
+
 #. Translators: {name} is the name of a speaker or other playback device.
 #: src/app.rs:3201
 #, rust-format

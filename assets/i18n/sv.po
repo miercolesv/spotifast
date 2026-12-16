@@ -810,6 +810,29 @@ msgstr "Sparade {saved} av {total} låtar i {path}"
 msgid "Could not download collection: {error}"
 msgstr "Kunde inte hämta samlingen: {error}"
 
+#: src/ui/widgets.rs:1462
+#, rust-format
+msgid "Cancel download ({done} of {total})"
+msgstr "Avbryt hämtningen ({done} av {total})"
+
+#. Translators: {count} is the number of songs an album or playlist download is saving.
+#: src/app.rs:3187
+#, rust-format
+msgid "Downloading {count} song"
+msgid_plural "Downloading {count} songs"
+msgstr[0] "Hämtar {count} låt"
+msgstr[1] "Hämtar {count} låtar"
+
+#: src/app.rs:3203
+#, rust-format
+msgid "Download stopped. Saved {saved} of {total} songs to {path}"
+msgstr "Hämtningen stoppades. Sparade {saved} av {total} låtar i {path}"
+
+#: src/app.rs:3216
+#, rust-format
+msgid "Not downloaded: {songs}"
+msgstr "Inte hämtade: {songs}"
+
 #. Translators: {name} is the name of a speaker or other playback device.
 #: src/app.rs:3201
 #, rust-format
