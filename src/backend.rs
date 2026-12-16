@@ -2553,35 +2553,32 @@ impl Worker {
                         waker.wake();
                     });
                 }
+                // The save dialog is awaited inside the spawned task, like the
+                // cover's and the local folder's: awaiting it here would hold
+                // every other command until the dialog closes.
                 Command::DownloadSong { track, selected } => {
-                    let uri = track.uri.clone();
-                    let Some(destination) = selected.await.map(|file| file.path().to_path_buf())
-                    else {
-                        let _ = self.events.send(Event::SongDownloaded {
-                            uri,
-                            result: Ok(None),
-                        });
-                        self.waker.wake();
-                        continue;
-                    };
-                    let Some(session) = self.engine.as_ref().map(|engine| engine.export_session())
-                    else {
-                        let _ = self.events.send(Event::SongDownloaded {
-                            uri,
-                            result: Err("Set up local playback before downloading songs".into()),
-                        });
-                        self.waker.wake();
-                        continue;
-                    };
+                    let session = self.engine.as_ref().map(|engine| engine.export_session());
                     let bitrate_kbps = self.engine_config.bitrate_kbps;
                     let events = self.events.clone();
                     let waker = self.waker.clone();
                     tokio::spawn(async move {
-                        let result =
-                            crate::audio_export::export(session, &track, bitrate_kbps, destination)
-                                .await
-                                .map(Some)
-                                .map_err(|error| format!("{error:#}"));
+                        let uri = track.uri.clone();
+                        let destination = selected.await.map(|file| file.path().to_path_buf());
+                        let result = match (destination, session) {
+                            (None, _) => Ok(None),
+                            (Some(_), None) => {
+                                Err("Set up local playback before downloading songs".into())
+                            }
+                            (Some(destination), Some(session)) => crate::audio_export::export(
+                                session,
+                                &track,
+                                bitrate_kbps,
+                                destination,
+                            )
+                            .await
+                            .map(Some)
+                            .map_err(|error| format!("{error:#}")),
+                        };
                         let _ = events.send(Event::SongDownloaded { uri, result });
                         waker.wake();
                     });
@@ -2591,39 +2588,30 @@ impl Worker {
                     name,
                     selected,
                 } => {
-                    let Some(destination) =
-                        selected.await.map(|folder| folder.path().to_path_buf())
-                    else {
-                        let _ = self.events.send(Event::CollectionDownloaded {
-                            uri,
-                            result: Ok(None),
-                        });
-                        self.waker.wake();
-                        continue;
-                    };
-                    let Some(session) = self.engine.as_ref().map(|engine| engine.export_session())
-                    else {
-                        let _ = self.events.send(Event::CollectionDownloaded {
-                            uri,
-                            result: Err("Set up local playback before downloading songs".into()),
-                        });
-                        self.waker.wake();
-                        continue;
-                    };
+                    let session = self.engine.as_ref().map(|engine| engine.export_session());
                     let bitrate_kbps = self.engine_config.bitrate_kbps;
                     let events = self.events.clone();
                     let waker = self.waker.clone();
                     tokio::spawn(async move {
-                        let result = crate::audio_export::export_collection(
-                            session,
-                            &uri,
-                            &name,
-                            bitrate_kbps,
-                            destination,
-                        )
-                        .await
-                        .map(Some)
-                        .map_err(|error| format!("{error:#}"));
+                        let destination = selected.await.map(|folder| folder.path().to_path_buf());
+                        let result = match (destination, session) {
+                            (None, _) => Ok(None),
+                            (Some(_), None) => {
+                                Err("Set up local playback before downloading songs".into())
+                            }
+                            (Some(destination), Some(session)) => {
+                                crate::audio_export::export_collection(
+                                    session,
+                                    &uri,
+                                    &name,
+                                    bitrate_kbps,
+                                    destination,
+                                )
+                                .await
+                                .map(Some)
+                                .map_err(|error| format!("{error:#}"))
+                            }
+                        };
                         let _ = events.send(Event::CollectionDownloaded { uri, result });
                         waker.wake();
                     });

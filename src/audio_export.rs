@@ -55,6 +55,36 @@ pub fn suggested_filename(artists: &str, title: &str) -> String {
     }
 }
 
+/// One filename per song in a collection, in the collection's order. Songs
+/// that would share a name (a live take and the studio one, both "Artist -
+/// Title") get " (2)", " (3)" and so on, compared without case because
+/// Windows and macOS folders ignore it. The same collection gets the same
+/// names on every download, so a repeat download finds what it saved.
+fn collection_filenames<'a>(songs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<String> {
+    let mut taken = std::collections::HashSet::new();
+    songs
+        .into_iter()
+        .map(|(artists, title)| {
+            let name = suggested_filename(artists, title);
+            let stem = name.trim_end_matches(".ogg").to_string();
+            let mut candidate = name;
+            let mut number = 2;
+            while !taken.insert(candidate.to_lowercase()) {
+                candidate = format!("{stem} ({number}).ogg");
+                number += 1;
+            }
+            candidate
+        })
+        .collect()
+}
+
+/// Whether a collection download already saved this file. A finished
+/// download is renamed into place only once complete (`write_ogg`), so any
+/// non-empty file under the name is a song saved before.
+fn already_saved(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+}
+
 fn formats(bitrate_kbps: u16) -> [AudioFileFormat; 3] {
     match bitrate_kbps {
         96 => [
@@ -208,8 +238,21 @@ pub async fn export_collection(
     let mut saved = 0;
     let mut covers: std::collections::HashMap<String, Option<Picture>> =
         std::collections::HashMap::new();
-    for track in tracks {
-        let filename = suggested_filename(&track.artist_names(), &track.name);
+    let artists: Vec<String> = tracks.iter().map(Track::artist_names).collect();
+    let filenames = collection_filenames(
+        artists
+            .iter()
+            .zip(&tracks)
+            .map(|(artists, track)| (artists.as_str(), track.name.as_str())),
+    );
+    for (track, filename) in tracks.into_iter().zip(filenames) {
+        let path = destination.join(filename);
+        // Downloading the collection again fetches only what is missing:
+        // songs that failed last time and songs added since.
+        if already_saved(&path) {
+            saved += 1;
+            continue;
+        }
         let cover_url = track.image(640).map(str::to_owned);
         let cover = match &cover_url {
             Some(url) => match covers.get(url) {
@@ -222,15 +265,9 @@ pub async fn export_collection(
             },
             None => None,
         };
-        if export_tagged(
-            session.clone(),
-            &track,
-            cover,
-            bitrate_kbps,
-            destination.join(filename),
-        )
-        .await
-        .is_ok()
+        if export_tagged(session.clone(), &track, cover, bitrate_kbps, path)
+            .await
+            .is_ok()
         {
             saved += 1;
         }
@@ -385,6 +422,41 @@ mod tests {
         let long = suggested_filename("artist", &"é".repeat(200));
         assert!(long.len() <= 184);
         assert!(long.ends_with(".ogg"));
+    }
+
+    #[test]
+    fn songs_sharing_a_name_get_their_own_files() {
+        let names = collection_filenames([
+            ("Artist", "Song"),
+            ("Artist", "Other"),
+            ("Artist", "Song"),
+            ("ARTIST", "song"),
+            ("Artist", "Song (2)"),
+        ]);
+        assert_eq!(
+            names,
+            [
+                "Artist - Song.ogg",
+                "Artist - Other.ogg",
+                "Artist - Song (2).ogg",
+                "ARTIST - song (3).ogg",
+                "Artist - Song (2) (2).ogg",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_a_saved_song_counts_as_already_downloaded() {
+        let folder = temporary_directory();
+        let saved = folder.join("saved.ogg");
+        let empty = folder.join("empty.ogg");
+        std::fs::write(&saved, b"OggS").unwrap();
+        std::fs::write(&empty, b"").unwrap();
+        assert!(already_saved(&saved));
+        assert!(!already_saved(&empty));
+        assert!(!already_saved(&folder.join("missing.ogg")));
+        assert!(!already_saved(&folder));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

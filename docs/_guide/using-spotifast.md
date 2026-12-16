@@ -201,6 +201,10 @@ For an album or playlist, choose **Download album** or **Download playlist**
 from its menu, then choose a folder. Spotifast creates a folder named after
 the collection and saves its songs there, one after another. Unavailable songs
 and local files are skipped; the final notification says how many were saved.
+Songs that share an artist and title get their own files, numbered " (2)",
+" (3)" and so on. Downloading the same collection into the same folder again
+fetches only what is missing, such as songs that failed last time or were
+added since, and counts the songs already there as saved.
 
 Downloads use the built-in player's connection, so local playback must be set
 up. They also work while Soloist or another Spotify device handles playback.
