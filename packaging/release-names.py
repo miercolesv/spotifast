@@ -20,7 +20,7 @@ def update_information(arch):
     """What each AppImage must carry for AppImageUpdate and the updaters
     built on it: the newest stable release's .zsync file for its own
     architecture."""
-    return f"gh-releases-zsync|crmne|spotifast|latest|spotifast-*-{arch}.AppImage.zsync"
+    return f"gh-releases-zsync|miercolesv|spotifast|latest|spotifast-*-{arch}.AppImage.zsync"
 
 
 def section(data, name):

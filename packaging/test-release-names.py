@@ -69,7 +69,7 @@ class ReleaseNamesTest(unittest.TestCase):
     def test_a_wrong_or_missing_update_information_fails(self):
         for arch, information, message in [
             ("x86_64", release_names.update_information("aarch64"), "carries"),
-            ("x86_64", "gh-releases-zsync|crmne|spotifast|latest|spotifast-*-x86_64.AppImage", "carries"),
+            ("x86_64", "gh-releases-zsync|miercolesv|spotifast|latest|spotifast-*-x86_64.AppImage", "carries"),
             ("aarch64", "", "carries ''"),
         ]:
             with tempfile.TemporaryDirectory() as directory:

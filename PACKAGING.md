@@ -149,6 +149,22 @@ immutable workflow reference, and the gem installation pins in the release and
 CI workflows together.
 Applications need no packaging Gemfile, lockfile or Ruby wrapper.
 
+## Update signing key
+
+Builds update only from this repository's releases, and only when the
+release's `checksums.txt.sig` matches `assets/update-public-key.hex`. To make
+this repository's own key, run once from the repository's root:
+
+```sh
+packaging/new-update-signing-key.sh miercolesv/spotifast ~/spotifast-update-key.pem
+```
+
+It stores the private key as the `SPOTIFAST_UPDATE_SIGNING_KEY` secret,
+writes the public key file, and, with the optional second argument, keeps a
+backup of the private key. Commit the public key file and release from that
+commit. Without the secret the release workflow publishes unsigned, and
+builds then refuse those releases as updates.
+
 ## Automatic macOS notarization
 
 The macOS release job builds the app first, then selects

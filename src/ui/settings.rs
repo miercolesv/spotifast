@@ -3065,7 +3065,7 @@ mod tests {
         assert_eq!(
             RELEASE_NOTES_URL,
             format!(
-                "https://github.com/crmne/spotifast/releases/tag/v{}",
+                "https://github.com/miercolesv/spotifast/releases/tag/v{}",
                 env!("CARGO_PKG_VERSION")
             )
         );
