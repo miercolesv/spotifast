@@ -3,6 +3,15 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    # Every push to the downloads branch builds all platforms; the packages
+    # are kept as the run's artifacts and nothing is published.
+    branches: [downloads]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the build as the GitHub release vVERSION (the Cargo.toml version)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -10,12 +19,54 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+# A newer push to the branch replaces a build still running; tags never cancel.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
+  # The name every package carries: the tag when a tag was pushed, otherwise
+  # vVERSION from Cargo.toml, so branch builds name and version their
+  # packages the same way a release would.
+  meta:
+    name: version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        name: Resolve the version
+        shell: bash
+        run: |
+          v=$(grep -m1 -E '^version[[:space:]]*=' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            # The release's artifacts carry the tag's name, but the binary reports
+            # the crate's Cargo.toml version (env!("CARGO_PKG_VERSION")): v0.14.2
+            # shipped packages named 0.14.2 whose binary said 0.14.1 (#1080).
+            # Refuse the build before spending the build minutes on it.
+            tag="$GITHUB_REF_NAME"
+            if [ "${tag#v}" != "$v" ]; then
+              echo "::error::tag $tag names ${tag#v}, but Cargo.toml says $v; bump the crate's version or retag"
+              exit 1
+            fi
+            publish=true
+          else
+            tag="v$v"
+            publish="${{ inputs.publish == true }}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "Building $tag (publish: $publish)" >> "$GITHUB_STEP_SUMMARY"
+
   build:
     name: build (${{ matrix.target }})
+    needs: meta
     runs-on: ${{ matrix.os }}
     env:
       CMAKE_GENERATOR: Ninja
+      TAG: ${{ needs.meta.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -41,19 +92,6 @@ jobs:
             pe-machine: AA64 machine \(ARM64\)
     steps:
       - uses: actions/checkout@v7
-      # The release's artifacts carry the tag's name (packages are named and versioned
-      # from GITHUB_REF_NAME), but the binary reports the crate's Cargo.toml version
-      # (env!("CARGO_PKG_VERSION")): v0.14.2 shipped packages named 0.14.2 whose binary
-      # said 0.14.1 (#1080). Refuse the build before spending the build minutes on it.
-      - name: The tag and the crate version must agree
-        shell: bash
-        run: |
-          v=$(grep -m1 -E '^version[[:space:]]*=' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$tag" != "$v" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} names $tag, but Cargo.toml says $v; bump the crate's version or retag"
-            exit 1
-          fi
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -107,7 +145,7 @@ jobs:
           # The binary's version is the crate's, not the tag's (the CLI pins
           # `spotifast {CARGO_PKG_VERSION}` exactly): a mismatch here is a release
           # carrying one version's name and another's code (#1080).
-          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $tag = "${{ needs.meta.outputs.tag }}".TrimStart("v")
           if ($version -ne "spotifast $tag") { throw "The binary reports $version, but the tag names $tag" }
 
       # Windows rows hand their checked binary to the windows job, which signs
@@ -125,7 +163,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          name="spotifast-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="spotifast-${TAG}-${{ matrix.target }}"
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/spotifast" "dist/$name/"
           cp README.md LICENSE "dist/$name/"
@@ -143,11 +181,11 @@ jobs:
       # the updaters built on it find the .zsync file through the update
       # information inside it. Stable releases only, as before.
       - uses: ruby/setup-ruby@v1
-        if: runner.os == 'Linux' && !contains(github.ref_name, '-')
+        if: runner.os == 'Linux' && !contains(needs.meta.outputs.tag, '-')
         with:
           ruby-version: '4.0'
       - name: AppImage
-        if: runner.os == 'Linux' && !contains(github.ref_name, '-')
+        if: runner.os == 'Linux' && !contains(needs.meta.outputs.tag, '-')
         run: |
           sudo apt-get install -y --no-install-recommends libarchive-tools squashfs-tools zsync
           gem install native-packages --version 0.16.1 --no-document
@@ -156,7 +194,7 @@ jobs:
             aarch64-unknown-linux-gnu) id=appimage-arm64 ;;
             *) echo "No AppImage target for ${{ matrix.target }}" >&2; exit 1 ;;
           esac
-          native-packages build --version "${GITHUB_REF_NAME#v}" --target "$id" --defer-recipes \
+          native-packages build --version "${TAG#v}" --target "$id" --defer-recipes \
             --output "$RUNNER_TEMP/appimage"
           cp "$RUNNER_TEMP/appimage/packages/$id/appimage/"*.AppImage \
             "$RUNNER_TEMP/appimage/packages/$id/appimage/"*.AppImage.zsync dist/
@@ -173,7 +211,7 @@ jobs:
 
   windows:
     name: windows (${{ matrix.target }})
-    needs: build
+    needs: [meta, build]
     # x64 for both targets: Azure Artifact Signing doesn't run on Arm
     # runners, and WiX builds arm64 packages on x64.
     runs-on: windows-latest
@@ -186,6 +224,7 @@ jobs:
     environment: windows-signing
     # The Artifact Signing account native-packages signs with.
     env:
+      TAG: ${{ needs.meta.outputs.tag }}
       AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
       AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
       AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
@@ -232,7 +271,7 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          name="spotifast-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="spotifast-${TAG}-${{ matrix.target }}"
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/spotifast.exe" "dist/$name/"
           cp README.md LICENSE packaging/spotifast-portable.txt "dist/$name/"
@@ -254,7 +293,7 @@ jobs:
           dotnet tool install wix --version 5.0.2 --tool-path "$env:RUNNER_TEMP\wix"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = "$env:RUNNER_TEMP\wix;$env:PATH"
-          $version = $env:GITHUB_REF_NAME.TrimStart("v")
+          $version = $env:TAG.TrimStart("v")
           $payload = "dist\msi-input-${{ matrix.target }}"
           New-Item -ItemType Directory -Force $payload | Out-Null
           $files = "target\${{ matrix.target }}\release\spotifast.exe", "README.md", "LICENSE", "packaging\windows\spotifast-installer.txt"
@@ -276,8 +315,10 @@ jobs:
 
   macos:
     name: macOS universal app
+    needs: meta
     runs-on: macos-latest
     env:
+      TAG: ${{ needs.meta.outputs.tag }}
       # Complete Apple credentials enable native-packages signing/notarization.
       APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -313,7 +354,7 @@ jobs:
 
       - name: App bundle
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           mkdir -p dist/macos-input
           bash packaging/macos/bundle.sh universal/spotifast dist/macos-input/Spotifast.app "$version"
           cp README.md LICENSE dist/macos-input/
@@ -321,7 +362,7 @@ jobs:
       - name: Package, sign and notarize macOS app
         run: |
           native-packages build \
-            --version "${GITHUB_REF_NAME#v}" --target macos-universal --defer-recipes \
+            --version "${TAG#v}" --target macos-universal --defer-recipes \
             --output "$RUNNER_TEMP/macos-packages"
           cp "$RUNNER_TEMP/macos-packages/packages/macos-universal/dmg/"*.dmg dist/
 
@@ -336,8 +377,10 @@ jobs:
   # builds from source on its own machines, from the manifest beside it.
   flatpak:
     name: Flatpak bundle
-    needs: build
+    needs: [meta, build]
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.meta.outputs.tag }}
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
       options: --privileged
@@ -349,12 +392,12 @@ jobs:
           path: dist
       - name: Unpack the Linux build
         run: |
-          tar xzf dist/spotifast-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz -C packaging/flatpak "spotifast-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu"
-          mv packaging/flatpak/spotifast-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu packaging/flatpak/built
+          tar xzf "dist/spotifast-${TAG}-x86_64-unknown-linux-gnu.tar.gz" -C packaging/flatpak "spotifast-${TAG}-x86_64-unknown-linux-gnu"
+          mv "packaging/flatpak/spotifast-${TAG}-x86_64-unknown-linux-gnu" packaging/flatpak/built
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: packaging/flatpak/rocks.spotifast.Spotifast.bundle.yml
-          bundle: spotifast-${{ github.ref_name }}-x86_64.flatpak
+          bundle: spotifast-${{ needs.meta.outputs.tag }}-x86_64.flatpak
           cache: false
           upload-artifact: false
       - uses: actions/upload-artifact@v7
@@ -367,9 +410,12 @@ jobs:
     name: GitHub release
     # The bundle is welcome but not required: a Flatpak failure must not
     # hold the release.
-    needs: [build, windows, macos, flatpak]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.windows.result == 'success' && needs.macos.result == 'success' }}
+    # Tags publish; branch builds publish only when a manual run asks to.
+    needs: [meta, build, windows, macos, flatpak]
+    if: ${{ !cancelled() && needs.meta.outputs.publish == 'true' && needs.build.result == 'success' && needs.windows.result == 'success' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.meta.outputs.tag }}
     # Publishing waits for the maintainer's approval, and only this job can
     # read the release signing key (v* tags only).
     environment: release-signing
@@ -377,29 +423,37 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 1
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
       # Include the source package so source distributions can verify it
-      # against the same published checksums as the binaries.
+      # against the same published checksums as the binaries. Made from the
+      # checked-out commit with GitHub's archive layout, so it also works
+      # while the repository is private (the archive URL needs no sign-in
+      # only for public repositories).
       - name: Source archive
         run: |
-          curl --fail --location --retry 3 \
-            "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${GITHUB_REF_NAME}.tar.gz" \
-            --output "dist/spotifast-${GITHUB_REF_NAME}-source.tar.gz"
+          git archive --format=tar.gz --prefix="spotifast-${TAG#v}/" \
+            --output "dist/spotifast-${TAG}-source.tar.gz" HEAD
       - name: Public filenames, updater compatibility and checksums
-        run: python3 packaging/release-names.py dist "$GITHUB_REF_NAME"
+        run: python3 packaging/release-names.py dist "$TAG"
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '4.0'
       # Sign the manifest release-names.py wrote (checksums.txt.sig), then
       # check the signature and every listed file against the committed key.
       # Updaters that carry the key refuse releases without a valid one.
+      # Without the secret the release goes out unsigned.
       - name: Sign checksums
         env:
           SPOTIFAST_UPDATE_SIGNING_KEY: ${{ secrets.SPOTIFAST_UPDATE_SIGNING_KEY }}
         run: |
+          if [ -z "$SPOTIFAST_UPDATE_SIGNING_KEY" ]; then
+            echo "::warning::SPOTIFAST_UPDATE_SIGNING_KEY is not set; checksums.txt is published unsigned"
+            exit 0
+          fi
           gem install native-packages --version 0.16.1 --no-document
           native-packages sign-checksums dist/checksums.txt \
             --public-key assets/update-public-key.hex \
@@ -409,19 +463,25 @@ jobs:
       - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
-          name: Spotifast ${{ github.ref_name }}
+          # A manual run from the branch publishes to vVERSION, creating the
+          # tag at the built commit if it does not exist yet.
+          tag_name: ${{ needs.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Spotifast ${{ needs.meta.outputs.tag }}
           # Publish reviewed notes immediately, not a generated PR-only summary.
-          body_path: packaging/release-notes/${{ github.ref_name }}.md
+          body_path: packaging/release-notes/${{ needs.meta.outputs.tag }}.md
           generate_release_notes: false
           # A tag with a suffix (v0.4.0-rc1) is a pre-release: it stays
           # off "latest", so the app's update check never offers it.
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(needs.meta.outputs.tag, '-') }}
 
   # The website's download page at / follows the newest tag, whose
   # docs/_config.yml names this version (release step 1), so deploy it now
   # that every file it links is published. Stable releases only.
+  # The website and the package repositories are the upstream project's;
+  # this repository only publishes the GitHub release.
   docs:
-    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
+    if: ${{ !cancelled() && github.repository == 'crmne/spotifast' && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
     needs: publish
     permissions:
       contents: read
@@ -431,7 +491,7 @@ jobs:
 
   packaging:
     # The optional Flatpak job may fail without blocking native packages.
-    if: ${{ !cancelled() && needs.publish.result == 'success' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+    if: ${{ !cancelled() && github.repository == 'crmne/spotifast' && needs.publish.result == 'success' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
     needs: publish
     uses: ./.github/workflows/packaging.yml
     with:
