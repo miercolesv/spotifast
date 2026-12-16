@@ -1,7 +1,7 @@
-current: v0.18.3
+current: v0.18.4
 items:
-  - id: v0.18.3
-    title: v0.18.3
+  - id: v0.18.4
+    title: v0.18.4
     url: /download/
   - title: Changelog
     url: https://github.com/miercolesv/spotifast/releases

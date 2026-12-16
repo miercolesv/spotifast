@@ -50,6 +50,9 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.18.4" date="2026-12-16">
+      <url>https://github.com/miercolesv/spotifast/releases/tag/v0.18.4</url>
+    </release>
     <release version="0.18.3" date="2026-12-16">
       <url>https://github.com/miercolesv/spotifast/releases/tag/v0.18.3</url>
     </release>
